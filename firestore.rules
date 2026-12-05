@@ -1,0 +1,117 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function perfil() { return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data; }
+    function miembro() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+        && perfil().rol in ['admin', 'empleado'];
+    }
+    function admin() { return miembro() && perfil().rol == 'admin'; }
+    function enteroNoNegativo(v) { return v is int && v >= 0; }
+
+    // Los usuarios pueden consultar su perfil y registrarse solo como empleados.
+    // El rol de administrador se asigna desde la consola de Firebase.
+    match /usuarios/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['rol'])
+        && request.resource.data.keys().hasAll(['rol'])
+        && request.resource.data.rol == 'empleado';
+      allow list, update, delete: if false;
+    }
+
+    match /productos/{id} {
+      function nuevo() { return request.resource.data; }
+      function texto(v, max) { return v is string && v.size() <= max; }
+      function valido() {
+        return nuevo().keys().hasAll(['codigo','nombre','categoria','ubicacion','descripcion','precio','stock','stockMin','stockMax','version','ultimoMov','creadoEn','actualizadoEn','actualizadoPor'])
+          && nuevo().keys().size() == 14
+          && nuevo().codigo == id && id.matches('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+          && texto(nuevo().nombre, 120) && nuevo().nombre.size() > 0
+          && texto(nuevo().categoria, 60) && texto(nuevo().ubicacion, 60) && texto(nuevo().descripcion, 500)
+          && nuevo().precio is number && nuevo().precio >= 0 && nuevo().precio <= 1000000000000
+          && enteroNoNegativo(nuevo().stock) && enteroNoNegativo(nuevo().stockMin) && enteroNoNegativo(nuevo().stockMax)
+          && nuevo().stockMax >= nuevo().stockMin
+          && nuevo().version is int && nuevo().version > 0
+          && texto(nuevo().ultimoMov, 128) && nuevo().ultimoMov.size() > 0
+          && texto(nuevo().actualizadoPor, 128)
+          && nuevo().actualizadoEn == request.time
+          && nuevo().actualizadoPor == request.auth.uid;
+      }
+      // Cada creación o cambio debe registrar un movimiento nuevo en la misma operación.
+      function auditado(antes) {
+        let ruta = /databases/$(database)/documents/movimientos/$(request.resource.data.ultimoMov);
+        return !exists(ruta) && existsAfter(ruta)
+          && getAfter(ruta).data.productoId == id
+          && getAfter(ruta).data.stockAntes == antes
+          && getAfter(ruta).data.stockDespues == request.resource.data.stock;
+      }
+      function movimiento() {
+        return getAfter(/databases/$(database)/documents/movimientos/$(request.resource.data.ultimoMov)).data;
+      }
+
+      allow read: if miembro();
+      allow create: if miembro() && valido() && nuevo().version == 1
+        && nuevo().creadoEn == request.time && auditado(0)
+        && movimiento().tipo == 'creacion';
+      allow update: if miembro() && valido()
+        && nuevo().version == resource.data.version + 1
+        && nuevo().creadoEn == resource.data.creadoEn
+        && auditado(resource.data.stock)
+        && (movimiento().tipo == 'edicion'
+          ? admin()
+          : movimiento().tipo == 'entrada'
+            ? nuevo().stock > resource.data.stock
+              && nuevo().diff(resource.data).affectedKeys()
+                .hasOnly(['stock','version','ultimoMov','actualizadoEn','actualizadoPor'])
+            : movimiento().tipo == 'salida'
+              ? nuevo().stock < resource.data.stock
+              && nuevo().diff(resource.data).affectedKeys()
+                .hasOnly(['stock','version','ultimoMov','actualizadoEn','actualizadoPor'])
+              : false);
+      allow delete: if admin();
+    }
+
+    // Historial: solo se puede agregar. Nadie lo edita ni lo borra desde la app.
+    match /movimientos/{mid} {
+      allow read: if miembro();
+      allow create: if miembro()
+        && request.resource.data.keys().hasAll(['productoId','productoNombre','tipo','cantidad','stockAntes','stockDespues','nota','uid','correo','fecha'])
+        && request.resource.data.keys().size() == 10
+        && request.resource.data.productoId is string
+        && request.resource.data.productoId.matches('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+        && request.resource.data.tipo in (admin() ? ['creacion','edicion','entrada','salida','eliminacion'] : ['creacion','entrada','salida'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.correo is string
+        && request.resource.data.correo == request.auth.token.email
+        && request.resource.data.fecha == request.time
+        && request.resource.data.nota is string && request.resource.data.nota.size() <= 200
+        && request.resource.data.productoNombre is string && request.resource.data.productoNombre.size() > 0
+        && request.resource.data.productoNombre.size() <= 120
+        && enteroNoNegativo(request.resource.data.stockAntes)
+        && enteroNoNegativo(request.resource.data.stockDespues)
+        && request.resource.data.cantidad is int
+        && request.resource.data.cantidad == request.resource.data.stockDespues - request.resource.data.stockAntes
+        && (request.resource.data.tipo == 'creacion'
+          ? request.resource.data.stockAntes == 0
+          : request.resource.data.tipo == 'edicion'
+            ? admin()
+            : request.resource.data.tipo == 'entrada'
+              ? request.resource.data.cantidad > 0
+              : request.resource.data.tipo == 'salida'
+                ? request.resource.data.cantidad < 0
+                : request.resource.data.tipo == 'eliminacion'
+                  ? admin() && request.resource.data.stockDespues == 0
+                  : false)
+        // No se admiten movimientos sueltos: deben acompañar un cambio real del producto.
+        && (request.resource.data.tipo == 'eliminacion'
+          ? exists(/databases/$(database)/documents/productos/$(request.resource.data.productoId))
+            && !existsAfter(/databases/$(database)/documents/productos/$(request.resource.data.productoId))
+          : getAfter(/databases/$(database)/documents/productos/$(request.resource.data.productoId)).data.ultimoMov == mid);
+      allow update, delete: if false;
+    }
+  }
+}

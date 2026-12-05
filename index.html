@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' file: https://www.gstatic.com; style-src 'self' file: 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://*.googleapis.com https://www.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="referrer" content="no-referrer">
+  <title>DRCL · Inventario</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Jost:wght@300;400;500;600&display=swap">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <p id="cargando" class="vacio">Cargando DRCL… Si este texto no desaparece, descomprime el ZIP completo o abre DRCL.html.</p>
+  <noscript><p class="vacio">Activa JavaScript para usar DRCL.</p></noscript>
+
+  <!-- ACCESO -->
+  <section id="acceso" class="acceso" hidden>
+    <div class="acceso-caja">
+      <h1 class="marca">DRCL</h1>
+      <p class="sub">Gestión de inventario</p>
+      <form id="formAcceso" novalidate>
+        <label>Correo<input id="correo" type="email" autocomplete="username" required></label>
+        <label>Contraseña<input id="clave" type="password" autocomplete="current-password" required minlength="6"></label>
+        <p id="errorAcceso" class="error" role="alert"></p>
+        <p id="notaRegistro" class="sub" hidden>La cuenta se creará como empleado, con acceso al inventario y movimientos de stock.</p>
+        <button class="btn primario" type="submit" id="btnAcceso">Iniciar sesión</button>
+        <button class="btn enlace" type="button" id="btnRecuperar">Olvidé mi contraseña</button>
+        <button class="btn enlace" type="button" id="btnRegistro">Crear cuenta de empleado</button>
+      </form>
+      <div id="accesoDemo" hidden>
+        <p>Firebase aún no está configurado. Puedes probar la aplicación con datos de ejemplo guardados solo en este navegador.</p>
+        <button class="btn primario" type="button" id="btnDemo">Entrar en modo demostración</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- APLICACIÓN -->
+  <div id="app" hidden>
+    <header class="barra">
+      <span class="marca">DRCL</span>
+      <nav id="nav">
+        <button data-vista="resumen">Resumen</button>
+        <button data-vista="productos">Productos</button>
+        <button data-vista="formulario">Agregar</button>
+        <button data-vista="escaner">Escanear</button>
+        <button data-vista="historial">Historial</button>
+      </nav>
+      <div class="usuario">
+        <span id="quien"></span>
+        <button class="btn" id="btnSalir">Salir</button>
+      </div>
+    </header>
+    <p id="avisoDemo" class="aviso" hidden>Modo demostración: datos de ejemplo guardados solo en este navegador, sin seguridad real.</p>
+
+    <main>
+      <section id="v-resumen" class="vista">
+        <h2>Resumen</h2>
+        <div class="cifras">
+          <div><span>Productos</span><strong id="cTotal">0</strong></div>
+          <div><span>Unidades</span><strong id="cUnidades">0</strong></div>
+          <div><span>Valor del inventario</span><strong id="cValor">$ 0</strong></div>
+          <div class="alerta"><span>Bajo el mínimo</span><strong id="cBajo">0</strong></div>
+        </div>
+        <h3>Requieren atención</h3>
+        <ul id="listaAlertas" class="lista"></ul>
+      </section>
+
+      <section id="v-productos" class="vista" hidden>
+        <div class="encabezado">
+          <h2>Productos</h2>
+          <button class="btn" id="btnExportar">Exportar CSV</button>
+        </div>
+        <div class="filtros">
+          <input id="buscar" type="search" placeholder="Buscar por nombre, código o ubicación" aria-label="Buscar">
+          <select id="fCategoria" aria-label="Categoría"></select>
+          <select id="fEstado" aria-label="Estado">
+            <option value="">Todos los estados</option>
+            <option value="agotado">Agotado</option>
+            <option value="bajo">Bajo el mínimo</option>
+            <option value="ok">En rango</option>
+            <option value="exceso">Sobre el máximo</option>
+          </select>
+          <select id="orden" aria-label="Ordenar">
+            <option value="nombre">Nombre</option>
+            <option value="stock">Menor stock</option>
+            <option value="precio">Mayor precio</option>
+          </select>
+        </div>
+        <div class="tabla-caja">
+          <table>
+            <thead><tr><th>Producto</th><th>ID / Código</th><th class="num">Precio</th><th class="num">Stock</th><th class="num">Mín · Máx</th><th>Estado</th><th></th></tr></thead>
+            <tbody id="filas"></tbody>
+          </table>
+        </div>
+        <p id="vacio" class="vacio" hidden></p>
+      </section>
+
+      <section id="v-formulario" class="vista" hidden>
+        <h2 id="tituloForm">Agregar producto</h2>
+        <form id="formProducto" class="rejilla" novalidate>
+          <label>ID / Código *<input id="p-codigo" maxlength="64" required placeholder="Ej. DRCL-0001"></label>
+          <div class="campo-boton"><button type="button" class="btn" id="btnGenerar">Generar ID</button></div>
+          <label class="ancho">Nombre *<input id="p-nombre" maxlength="120" required></label>
+          <label>Categoría<input id="p-categoria" maxlength="60" list="categorias"></label>
+          <label>Ubicación<input id="p-ubicacion" maxlength="60"></label>
+          <label>Precio (COP) *<input id="p-precio" type="number" min="0" step="0.01" required></label>
+          <label>Stock actual *<input id="p-stock" type="number" min="0" step="1" required></label>
+          <label>Stock mínimo *<input id="p-stockMin" type="number" min="0" step="1" required></label>
+          <label>Stock máximo *<input id="p-stockMax" type="number" min="0" step="1" required></label>
+          <label class="ancho">Descripción<textarea id="p-descripcion" maxlength="500" rows="3"></textarea></label>
+          <p id="errorForm" class="error ancho" role="alert"></p>
+          <div class="acciones ancho">
+            <button class="btn primario" type="submit" id="btnGuardar">Guardar producto</button>
+            <button class="btn" type="button" id="btnCancelar">Cancelar</button>
+          </div>
+        </form>
+        <datalist id="categorias"></datalist>
+      </section>
+
+      <section id="v-escaner" class="vista" hidden>
+        <h2>Escanear</h2>
+        <div class="escaner">
+          <div>
+            <div id="lector"></div>
+            <div class="acciones">
+              <button class="btn primario" id="btnCamara">Activar cámara</button>
+              <label class="btn">Leer desde imagen<input id="archivoQR" type="file" accept="image/*" hidden></label>
+            </div>
+            <form id="formManual" class="manual">
+              <input id="codigoManual" placeholder="Escribe el código o usa un lector USB" aria-label="Código" maxlength="200">
+              <button class="btn" type="submit">Buscar</button>
+            </form>
+          </div>
+          <div id="resultado" class="resultado" aria-live="polite"><p class="vacio">Escanea un código para ver el producto.</p></div>
+        </div>
+        <div id="lectorOculto" hidden></div>
+      </section>
+
+      <section id="v-historial" class="vista" hidden>
+        <h2>Historial</h2>
+        <p class="sub">Últimos 100 movimientos.</p>
+        <div class="tabla-caja">
+          <table>
+            <thead><tr><th>Fecha</th><th>Producto</th><th>Acción</th><th class="num">Cambio</th><th class="num">Stock</th><th>Usuario</th><th>Nota</th></tr></thead>
+            <tbody id="filasHist"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="dlgStock">
+    <form method="dialog" id="formStock">
+      <h3 id="stockTitulo"></h3>
+      <label>Movimiento<select id="s-tipo"><option value="entrada">Entrada</option><option value="salida">Salida</option></select></label>
+      <label>Cantidad<input id="s-cantidad" type="number" min="1" step="1" value="1" required></label>
+      <label>Nota<input id="s-nota" maxlength="200" placeholder="Opcional"></label>
+      <p id="errorStock" class="error" role="alert"></p>
+      <div class="acciones"><button class="btn primario" value="ok">Registrar</button><button class="btn" value="no" formnovalidate>Cancelar</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgBorrar">
+    <form method="dialog" id="formBorrar">
+      <h3>Eliminar producto</h3>
+      <p id="borrarTexto"></p>
+      <label>Escribe el código para confirmar<input id="b-confirma" autocomplete="off"></label>
+      <p id="errorBorrar" class="error" role="alert"></p>
+      <div class="acciones"><button class="btn primario" value="ok">Eliminar</button><button class="btn" value="no" formnovalidate>Cancelar</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgQR">
+    <form method="dialog">
+      <div id="etiqueta"><canvas id="lienzoQR"></canvas><strong id="qrNombre"></strong><span id="qrCodigo"></span></div>
+      <div class="acciones">
+        <a class="btn primario" id="descargarQR">Descargar PNG</a>
+        <button class="btn" type="button" id="imprimirQR">Imprimir</button>
+        <button class="btn" value="no">Cerrar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/vendor/html5-qrcode.min.js"></script>
+  <script src="js/vendor/qrcode.js"></script>
+  <script src="js/firebase-config.js"></script>
+  <script src="js/validar.js"></script>
+  <script src="js/datos-demo.js"></script>
+  <script src="js/datos-firebase.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/arranque.js"></script>
+</body>
+</html>
